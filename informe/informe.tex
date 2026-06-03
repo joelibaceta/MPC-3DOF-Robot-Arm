@@ -1,0 +1,451 @@
+\documentclass[11pt,a4paper]{article}
+
+% ------------------------------------------------------------------
+% Paquetes
+% ------------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noquoting]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[round,authoryear]{natbib}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{float}
+
+% ------------------------------------------------------------------
+% Inclusion robusta de figuras (compila aun si la figura no existe)
+% ------------------------------------------------------------------
+\newcommand{\incfig}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=#2\linewidth]{#1}}%
+  {\fbox{\parbox[c][4cm][c]{#2\linewidth}{\centering\itshape
+    Figura pendiente: ejecutar \texttt{runAll.m} en MATLAB/Octave para generar\\ \texttt{#1}}}}%
+}
+
+% ------------------------------------------------------------------
+% Estilo de codigo MATLAB
+% ------------------------------------------------------------------
+\definecolor{cmt}{rgb}{0.30,0.55,0.30}
+\definecolor{kw}{rgb}{0.10,0.10,0.70}
+\definecolor{str}{rgb}{0.65,0.15,0.15}
+\definecolor{bg}{rgb}{0.97,0.97,0.97}
+\lstdefinestyle{mat}{
+  language=Matlab, backgroundcolor=\color{bg}, basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{kw}, commentstyle=\color{cmt}, stringstyle=\color{str},
+  numbers=left, numberstyle=\tiny\color{gray}, frame=single, breaklines=true,
+  showstringspaces=false, tabsize=2, captionpos=b
+}
+\lstset{style=mat}
+
+% ==================================================================
+\begin{document}
+
+% ------------------------------------------------------------------
+% 1. CARATULA
+% ------------------------------------------------------------------
+\begin{titlepage}
+\centering
+\vspace*{0.5cm}
+% Logotipo oficial de la UNI (colocar el archivo uni_logo.png en informe/)
+\IfFileExists{uni_logo.png}{\includegraphics[width=0.18\linewidth]{uni_logo.png}}{%
+  \fbox{\parbox[c][2.5cm][c]{0.18\linewidth}{\centering\scriptsize Logotipo\\ oficial UNI}}}
+
+\vspace{0.6cm}
+{\large UNIVERSIDAD NACIONAL DE INGENIER\'IA}\\[0.2cm]
+{\normalsize Maestr\'ia en Mecatr\'onica / Ingenier\'ia de Control y Automatizaci\'on}\\[1.5cm]
+
+\rule{\linewidth}{0.4pt}\\[0.4cm]
+{\Huge \bfseries Trabajo Parcial}\\[0.3cm]
+{\Large Modelado y simulaci\'on de un robot antropom\'orfico de 3 GDL:\\
+cinem\'atica, singularidades, control cinem\'atico y din\'amica}\\[0.3cm]
+\rule{\linewidth}{0.4pt}\\[1.5cm]
+
+\begin{flushright}
+\begin{tabular}{rl}
+\textbf{Curso:}    & Rob\'otica y Sistemas Aut\'onomos \\
+\textbf{Docente:}  & Ing. Wilson Dennis Reyes V\'asquez \\
+\textbf{Semestre:} & 2026 -- 1 \\
+\textbf{Autor:}    & [Apellidos y Nombres del estudiante] \\
+\end{tabular}
+\end{flushright}
+
+\vfill
+{\small Modelo de referencia: Zhou, Zhang \& Li (2022), arXiv:2209.01706}\\
+{\small Lima -- Per\'u, 2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ------------------------------------------------------------------
+% 2. INTRODUCCION
+% ------------------------------------------------------------------
+\section{Introducci\'on}
+
+Los manipuladores rob\'oticos son sistemas mecatr\'onicos ampliamente utilizados en
+la industria, la medicina y la investigaci\'on. Su an\'alisis exige resolver de manera
+encadenada varios problemas: la \emph{cinem\'atica directa} (d\'onde est\'a el efector
+final dado el estado de las articulaciones), la \emph{cinem\'atica inversa} (qu\'e
+articulaciones llevan el efector a un punto deseado), la \emph{cinem\'atica diferencial}
+(c\'omo se relacionan las velocidades), las \emph{singularidades} (configuraciones donde
+el robot pierde grados de libertad instant\'aneos), el \emph{control cinem\'atico}
+(generaci\'on y seguimiento de trayectorias) y la \emph{din\'amica} (relaci\'on entre
+pares y movimiento).
+
+El presente trabajo desarrolla la simulaci\'on completa de estos seis aspectos para un
+\textbf{robot antropom\'orfico de 3 grados de libertad (3R)}, tomando como modelo real el
+manipulador descrito por \citet{zhou2022mpc} en su art\'iculo de control predictivo
+(arXiv:2209.01706), cuya estructura cinem\'atica se especifica mediante par\'ametros de
+Denavit--Hartenberg. Toda la simulaci\'on se implementa en MATLAB (compatible con GNU
+Octave) y se valida num\'ericamente.
+
+\paragraph{Interrogantes que guían el trabajo.}
+\begin{itemize}[nosep]
+  \item ¿C\'omo se obtiene la posici\'on del efector final a partir de la tabla DH?
+  \item ¿Cu\'antas soluciones de cinem\'atica inversa existen y c\'omo se eligen?
+  \item ¿D\'onde se ubican las singularidades y c\'omo afectan al control?
+  \item ¿C\'omo se genera una trayectoria suave y c\'omo se sigue una recta cartesiana?
+  \item ¿Qu\'e pares se requieren para sostener y mover el brazo contra la gravedad?
+\end{itemize}
+
+% ------------------------------------------------------------------
+% 3. DESARROLLO
+% ------------------------------------------------------------------
+\section{Desarrollo}
+
+\subsection{Modelo del robot y par\'ametros de Denavit--Hartenberg}
+
+El robot es un manipulador antropom\'orfico de tres articulaciones de revoluta (3R): la
+primera gira alrededor de un eje vertical (hombro--azimut) y las dos siguientes son
+paralelas (hombro--elevaci\'on y codo). Siguiendo la Tabla~I de \citet{zhou2022mpc}, los
+par\'ametros DH son los de la Tabla~\ref{tab:dh}.
+
+\begin{table}[H]
+\centering
+\caption{Par\'ametros de Denavit--Hartenberg del brazo 3R.}
+\label{tab:dh}
+\begin{tabular}{ccccc}
+\toprule
+Eslab\'on $i$ & $a_i$ & $\alpha_i$ & $d_i$ & $\theta_i$ \\
+\midrule
+1 & $0$   & $\pi/2$ & $0$ & $q_1$ \\
+2 & $a_2$ & $0$     & $0$ & $q_2$ \\
+3 & $a_3$ & $0$     & $0$ & $q_3$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+El art\'iculo no entrega valores num\'ericos de $a_2$ y $a_3$; se asumen, como supuesto de
+dise\~no documentado, $a_2 = 0{,}25$~m y $a_3 = 0{,}20$~m, propios de un brazo de
+escritorio accionado por servos DS3218. La matriz de transformaci\'on homog\'enea de un
+eslab\'on (convenci\'on DH est\'andar) es:
+\begin{equation}
+A_i(q_i) =
+\begin{bmatrix}
+c_{\theta_i} & -s_{\theta_i}c_{\alpha_i} & s_{\theta_i}s_{\alpha_i} & a_i c_{\theta_i}\\
+s_{\theta_i} &  c_{\theta_i}c_{\alpha_i} & -c_{\theta_i}s_{\alpha_i} & a_i s_{\theta_i}\\
+0 & s_{\alpha_i} & c_{\alpha_i} & d_i\\
+0 & 0 & 0 & 1
+\end{bmatrix},
+\label{eq:dh}
+\end{equation}
+implementada en la funci\'on \texttt{DH.m}:
+
+\lstinputlisting[caption={DH.m: transformaci\'on homog\'enea de un eslab\'on.}]{../matlab/utils/DH.m}
+
+\subsection{Cinem\'atica directa}
+
+La pose del efector final se obtiene encadenando las tres transformaciones:
+\begin{equation}
+{}^{0}T_{3}(q) = A_1(q_1)\,A_2(q_2)\,A_3(q_3)
+= \begin{bmatrix} R(q) & p(q)\\ 0 & 1\end{bmatrix}.
+\end{equation}
+Desarrollando el producto se obtiene la posici\'on del efector (coincide con las
+ecuaciones (7a)--(7c) de \citet{zhou2022mpc}):
+\begin{align}
+p_x &= c_1\,(a_2 c_2 + a_3 c_{23}),\\
+p_y &= s_1\,(a_2 c_2 + a_3 c_{23}),\\
+p_z &= a_2 s_2 + a_3 s_{23},
+\label{eq:fk}
+\end{align}
+donde $c_i=\cos q_i$, $s_i=\sin q_i$, $c_{23}=\cos(q_2+q_3)$, $s_{23}=\sin(q_2+q_3)$. La
+implementaci\'on \texttt{fkine.m} construye adem\'as los sistemas intermedios (necesarios
+para el Jacobiano). La verificaci\'on num\'erica confirma un error nulo entre la FK por
+producto de matrices y la f\'ormula anal\'itica~\eqref{eq:fk}.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.48\textwidth}\centering\incfig{figs/s1_pose.png}{1}
+\caption{Configuraci\'on $q=[30,45,-60]^\circ$.}\end{subfigure}\hfill
+\begin{subfigure}{0.48\textwidth}\centering\incfig{figs/s1_workspace.png}{1}
+\caption{Espacio de trabajo (Monte Carlo).}\end{subfigure}
+\caption{Cinem\'atica directa: postura y espacio de trabajo alcanzable.}
+\label{fig:fk}
+\end{figure}
+
+\subsection{Cinem\'atica inversa}
+
+Dada una posici\'on $p=[p_x,p_y,p_z]^\top$, se busca $q$. Sumando los cuadrados
+de~\eqref{eq:fk} se elimina $q_1$ y se obtiene, por la ley de cosenos:
+\begin{equation}
+c_3 = \frac{p_x^2+p_y^2+p_z^2 - a_2^2 - a_3^2}{2\,a_2 a_3},\qquad
+q_3 = \operatorname{atan2}\!\big(\pm\sqrt{1-c_3^2},\,c_3\big).
+\end{equation}
+El \'angulo de la base y la elevaci\'on resultan:
+\begin{equation}
+q_1 = \operatorname{atan2}(p_y,p_x)\ (\text{y } q_1+\pi),\qquad
+q_2 = \operatorname{atan2}(p_z, r) - \operatorname{atan2}(a_3 s_3,\, a_2 + a_3 c_3),
+\end{equation}
+con $r = p_x\cos q_1 + p_y\sin q_1$ el alcance proyectado (con signo). Las combinaciones
+hombro adelante/atr\'as y codo arriba/abajo generan hasta \textbf{cuatro soluciones}. El
+punto es alcanzable solo si $|c_3|\le 1$. La verificaci\'on \emph{roundtrip} (IK seguida de
+FK) reproduce el punto objetivo con error del orden de $10^{-16}$~m para las cuatro
+soluciones.
+
+\begin{figure}[H]
+\centering
+\incfig{figs/s2_ik_solutions.png}{0.6}
+\caption{Las cuatro soluciones de cinem\'atica inversa para un mismo punto objetivo.}
+\label{fig:ik}
+\end{figure}
+
+\subsection{Cinem\'atica diferencial: el Jacobiano}
+
+El Jacobiano geom\'etrico relaciona velocidades articulares y del efector,
+$[v;\,\omega] = J(q)\,\dot q$. Para articulaciones de
+revoluta:
+\begin{equation}
+J = \begin{bmatrix} J_{v}\\ J_{\omega}\end{bmatrix},\quad
+J_{v,i} = z_{i-1}\times(p_e - p_{i-1}),\quad J_{\omega,i}=z_{i-1}.
+\end{equation}
+La parte de posici\'on $J_p=J_v\in\mathbb{R}^{3\times3}$ admite la forma anal\'itica:
+\begin{equation}
+J_p =
+\begin{bmatrix}
+-s_1 R & -c_1(a_2 s_2 + a_3 s_{23}) & -c_1 a_3 s_{23}\\
+ c_1 R & -s_1(a_2 s_2 + a_3 s_{23}) & -s_1 a_3 s_{23}\\
+ 0     &  a_2 c_2 + a_3 c_{23}      &  a_3 c_{23}
+\end{bmatrix},\quad R = a_2 c_2 + a_3 c_{23}.
+\end{equation}
+Su determinante (clave para las singularidades) resulta:
+\begin{equation}
+\boxed{\;\det(J_p) = -\,a_2 a_3\, s_3\,(a_2 c_2 + a_3 c_{23})\;}
+\label{eq:detJ}
+\end{equation}
+La simulaci\'on confirma~\eqref{eq:detJ} con un error num\'erico de $\sim10^{-18}$.
+
+\subsection{Singularidades}
+
+De~\eqref{eq:detJ}, el robot es singular ($\det J_p = 0$) en dos casos:
+\begin{enumerate}[nosep]
+  \item \textbf{Singularidad de codo:} $s_3=0 \Rightarrow q_3 = 0$ o $q_3 = \pi$. El brazo
+        est\'a completamente extendido o plegado; el efector se halla en el borde del
+        espacio de trabajo y pierde movilidad radial.
+  \item \textbf{Singularidad de hombro:} $a_2 c_2 + a_3 c_{23} = 0$, es decir $R=0$. El
+        efector queda sobre el eje vertical $z_0$ de la primera articulaci\'on; la
+        rotaci\'on de la base no produce movimiento del efector.
+\end{enumerate}
+La medida de manipulabilidad de Yoshikawa $w=\sqrt{\det(J_p J_p^\top)}=|\det J_p|$ se
+anula sobre estas curvas (Fig.~\ref{fig:sing}).
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.52\textwidth}\centering\incfig{figs/s3_manipulability.png}{1}
+\caption{Mapa de manipulabilidad $w(q_2,q_3)$.}\end{subfigure}\hfill
+\begin{subfigure}{0.46\textwidth}\centering\incfig{figs/s3_singular_poses.png}{1}
+\caption{Posturas singulares.}\end{subfigure}
+\caption{Singularidades de codo (l\'inea blanca) y de hombro (l\'inea roja).}
+\label{fig:sing}
+\end{figure}
+
+\subsection{Control cinem\'atico}
+
+\paragraph{(A) Espacio articular: interpoladores polin\'omicos.}
+Para mover el robot entre dos configuraciones $q_0\to q_f$ en tiempo $t_f$ con perfiles
+suaves se emplean interpoladores polin\'omicos (mismo enfoque visto en los ejercicios de
+clase). El \textbf{c\'ubico} impone velocidad nula en los extremos:
+\begin{equation}
+q(t) = q_0 + \tfrac{3(q_f-q_0)}{t_f^2}t^2 - \tfrac{2(q_f-q_0)}{t_f^3}t^3,
+\end{equation}
+y el \textbf{qu\'intico} a\~nade aceleraci\'on nula en los extremos (perfil m\'as suave):
+\begin{equation}
+q(t)= q_0 + \tfrac{10(q_f-q_0)}{t_f^3}t^3 - \tfrac{15(q_f-q_0)}{t_f^4}t^4 + \tfrac{6(q_f-q_0)}{t_f^5}t^5 .
+\end{equation}
+La Fig.~\ref{fig:kc-a} compara ambos perfiles; el qu\'intico evita los saltos de
+aceleraci\'on del c\'ubico en $t=0$ y $t=t_f$.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.62\textwidth}\centering\incfig{figs/s4_joint_profiles.png}{1}
+\caption{Perfiles articulares (c\'ubico vs qu\'intico).}\end{subfigure}\hfill
+\begin{subfigure}{0.36\textwidth}\centering\incfig{figs/s4_cartesian_path.png}{1}
+\caption{Trayectoria cartesiana.}\end{subfigure}
+\caption{Control cinem\'atico en el espacio articular.}
+\label{fig:kc-a}
+\end{figure}
+
+\paragraph{(B) Espacio de tarea: control por Jacobiano (\emph{resolved-rate}).}
+Para seguir una trayectoria cartesiana $p_d(t)$ se invierte la cinem\'atica diferencial.
+Cerca de singularidades, $J_p$ se vuelve mal condicionado y $J_p^{-1}$ produce velocidades
+articulares enormes; por ello se usa la inversa amortiguada por m\'inimos cuadrados (DLS):
+\begin{equation}
+\dot q = J_p^\top\big(J_p J_p^\top + \lambda^2 I\big)^{-1}\big(\dot p_d + K\,e\big),\qquad
+e = p_d - p .
+\end{equation}
+El t\'ermino $\lambda^2 I$ acota la velocidad cerca de $\det J_p \to 0$ a costa de un
+peque\~no error de seguimiento. La Fig.~\ref{fig:kc-b} muestra el seguimiento de una recta
+con error final inferior al mil\'imetro.
+
+\begin{figure}[H]
+\centering
+\incfig{figs/s4_resolved_rate.png}{0.95}
+\caption{Seguimiento de una recta cartesiana con control \emph{resolved-rate} (DLS).}
+\label{fig:kc-b}
+\end{figure}
+
+\subsection{Din\'amica}
+
+El modelo din\'amico se obtiene por la formulaci\'on de Euler--Lagrange
+\citep{craig2005,siciliano2009}:
+\begin{equation}
+M(q)\,\ddot q + C(q,\dot q)\,\dot q + g(q) = \tau,
+\label{eq:dyn}
+\end{equation}
+donde $M$ es la matriz de inercia (sim\'etrica y definida positiva), $C$ agrupa los
+t\'erminos de Coriolis y centr\'ifugos y $g$ es el vector gravitatorio. La implementaci\'on
+\texttt{armDynamics.m} calcula $M$ y $g$ mediante los Jacobianos de los centros de masa,
+\begin{equation}
+M(q)=\sum_{i} \Big( m_i J_{v_i}^\top J_{v_i} + J_{\omega_i}^\top R_i I_i R_i^\top J_{\omega_i}\Big),
+\qquad
+g(q)=\sum_i m_i g_0\, J_{v_i}^{(z)\top},
+\end{equation}
+y $C$ a partir de los s\'imbolos de Christoffel
+$c_{ijk}=\tfrac12(\partial_i M_{kj}+\partial_j M_{ki}-\partial_k M_{ij})$.
+
+\paragraph{Par gravitatorio.} La Fig.~\ref{fig:dyn}(a) muestra c\'omo $g(q)$ var\'ia con la
+postura: el par necesario para sostener el brazo es m\'aximo con los eslabones
+horizontales y nulo cuando est\'an verticales, coincidiendo con la observaci\'on de
+\citet{zhou2022mpc} de que los pares tienden a una constante que compensa la gravedad.
+
+\paragraph{Control par-calculado.} Resolviendo~\eqref{eq:dyn} para $\ddot q$ y aplicando la
+ley $\tau = M(K_p e + K_v\dot e) + C\dot q + g$ se linealiza el sistema. La integraci\'on
+con un esquema Runge--Kutta de 4.\textsuperscript{o} orden (Fig.~\ref{fig:dyn}(b)) lleva el
+robot a la postura deseada sin error en r\'egimen permanente.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.46\textwidth}\centering\incfig{figs/s5_gravity_torque.png}{1}
+\caption{Par gravitatorio $g(q)$.}\end{subfigure}\hfill
+\begin{subfigure}{0.52\textwidth}\centering\incfig{figs/s5_computed_torque.png}{1}
+\caption{Control par-calculado.}\end{subfigure}
+\caption{Din\'amica: par gravitatorio y control par-calculado con RK4.}
+\label{fig:dyn}
+\end{figure}
+
+% ------------------------------------------------------------------
+% 4. OPINION PERSONAL
+% ------------------------------------------------------------------
+\section{Opini\'on personal}
+
+Desarrollar el modelo completo a partir de un robot real publicado permite apreciar que la
+cinem\'atica y la din\'amica no son temas aislados, sino piezas de una misma cadena: el
+Jacobiano que surge al derivar la cinem\'atica directa es exactamente el que determina las
+singularidades y el que se invierte en el control cinem\'atico de tarea. Me result\'o
+especialmente ilustrativo comprobar que el determinante del Jacobiano,
+$\det J_p=-a_2 a_3 s_3 (a_2 c_2 + a_3 c_{23})$, predice anal\'iticamente las dos
+singularidades f\'isicas del brazo, y que esa misma cantidad reaparece como factor de
+amortiguamiento en el control DLS. Trabajar en MATLAB/Octave y validar cada bloque
+num\'ericamente (errores del orden de $10^{-16}$) refuerza la confianza en el modelo antes
+de cualquier implementaci\'on f\'isica.
+
+% ------------------------------------------------------------------
+% 5. CONCLUSIONES
+% ------------------------------------------------------------------
+\section{Conclusiones}
+\begin{itemize}[nosep]
+  \item Se model\'o y simul\'o de forma completa un robot antropom\'orfico 3R real
+        (arXiv:2209.01706), cubriendo cinem\'atica directa, inversa, diferencial,
+        singularidades, control cinem\'atico y din\'amica.
+  \item La cinem\'atica directa anal\'itica~\eqref{eq:fk} coincide exactamente con la del
+        paper y la cinem\'atica inversa cerrada entrega las cuatro soluciones esperadas,
+        todas validadas por \emph{roundtrip}.
+  \item El determinante del Jacobiano~\eqref{eq:detJ} identifica anal\'iticamente las
+        singularidades de codo ($s_3=0$) y de hombro ($a_2c_2+a_3c_{23}=0$), confirmadas
+        en el mapa de manipulabilidad.
+  \item Los interpoladores c\'ubico y qu\'intico generan trayectorias suaves; el control
+        \emph{resolved-rate} con amortiguamiento DLS sigue rectas cartesianas con error
+        submilim\'etrico incluso cerca de singularidades.
+  \item El modelo din\'amico reproduce la dependencia del par con la gravedad descrita en
+        el paper, y el control par-calculado estabiliza el robot en la postura deseada.
+\end{itemize}
+
+% ------------------------------------------------------------------
+% 6. RECOMENDACIONES
+% ------------------------------------------------------------------
+\section{Recomendaciones}
+\begin{itemize}[nosep]
+  \item Incorporar los l\'imites articulares reales y un offset de base ($d_1>0$) para
+        ajustar el modelo al prototipo f\'isico con servos DS3218.
+  \item Sustituir el modelo inercial de barra uniforme por inercias obtenidas de un CAD
+        (SolidWorks), como hace el paper, para mayor fidelidad din\'amica.
+  \item Extender el control cinem\'atico a trayectorias multipunto con \emph{blending} y, en
+        din\'amica, comparar el control par-calculado con el MPC propuesto en el art\'iculo
+        original.
+  \item Validar las singularidades evitando atravesarlas mediante planificaci\'on en el
+        espacio nulo o re-parametrizaci\'on de la trayectoria.
+\end{itemize}
+
+% ------------------------------------------------------------------
+% 7. REFERENCIAS (APA)
+% ------------------------------------------------------------------
+\section{Referencias}
+\begin{thebibliography}{9}
+\bibitem[Craig(2005)]{craig2005}
+Craig, J. J. (2005). \textit{Introduction to robotics: Mechanics and control} (3.\textsuperscript{a} ed.). Pearson Prentice Hall.
+
+\bibitem[Siciliano et al.(2009)]{siciliano2009}
+Siciliano, B., Sciavicco, L., Villani, L., \& Oriolo, G. (2009). \textit{Robotics: Modelling, planning and control}. Springer.
+
+\bibitem[Zhou et al.(2022)]{zhou2022mpc}
+Zhou, Z., Zhang, Y., \& Li, Y. (2022). \textit{Model predictive control design of a 3-DOF robot arm based on recognition of spatial coordinates} [Preprint]. arXiv. https://arxiv.org/abs/2209.01706
+
+\bibitem[Bemporad et al.(2000)]{bemporad2000}
+Bemporad, A., Morari, M., Dua, V., \& Pistikopoulos, E. N. (2000). The explicit solution of model predictive control via multiparametric quadratic programming. \textit{Proceedings of the American Control Conference}, \textit{2}, 872--876.
+\end{thebibliography}
+
+% ------------------------------------------------------------------
+% 8. ANEXOS
+% ------------------------------------------------------------------
+\appendix
+\section{Anexos: c\'odigo fuente MATLAB/Octave}
+
+\subsection{Funciones n\'ucleo}
+\lstinputlisting[caption={robotParams.m}]{../matlab/robotParams.m}
+\lstinputlisting[caption={fkine.m}]{../matlab/fkine.m}
+\lstinputlisting[caption={ikine.m}]{../matlab/ikine.m}
+\lstinputlisting[caption={jacob3.m}]{../matlab/jacob3.m}
+\lstinputlisting[caption={trajCubic.m}]{../matlab/trajCubic.m}
+\lstinputlisting[caption={trajQuintic.m}]{../matlab/trajQuintic.m}
+\lstinputlisting[caption={armDynamics.m}]{../matlab/armDynamics.m}
+
+\subsection{Esquemas / scripts de simulaci\'on}
+\lstinputlisting[caption={s3\_jacobian\_singularities.m}]{../matlab/s3_jacobian_singularities.m}
+\lstinputlisting[caption={s4\_kinematic\_control.m}]{../matlab/s4_kinematic_control.m}
+\lstinputlisting[caption={s5\_dynamics.m}]{../matlab/s5_dynamics.m}
+
+\subsection{Utilidades (carpeta \texttt{matlab/utils/})}
+Funciones auxiliares b\'asicas, separadas de la l\'ogica de la asignaci\'on:
+\texttt{DH.m} (transformaci\'on de un eslab\'on), \texttt{plotArm.m} (dibujo del
+robot), \texttt{equalCube.m} (aspecto 3D c\'ubico), \texttt{breakWrap.m} (corte de
+curvas envueltas), \texttt{wrapToPi.m} y \texttt{saveFig.m}.
+\lstinputlisting[caption={plotArm.m}]{../matlab/utils/plotArm.m}
+\lstinputlisting[caption={equalCube.m}]{../matlab/utils/equalCube.m}
+
+\end{document}

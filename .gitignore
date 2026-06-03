@@ -1,0 +1,21 @@
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+informe/build*.log
+
+# MATLAB / Octave
+*.asv
+*.m~
+octave-workspace
+
+# macOS
+.DS_Store
+docs/
+Clase_6/
